@@ -1,0 +1,164 @@
+#include <obliv.oh>
+#include "garble.h"
+
+void gale_shapley_obliv(void* args) {
+    protocolIO *io = (protocolIO*) args;
+    int n_s = io->num_students;
+    int n_a = io->num_advisors;
+    int capacity = (n_s - 1) / n_a + 1;
+    obliv bool cond;
+
+    obliv int *s_prefs = (obliv int *) malloc(n_s * n_a * sizeof(obliv int));
+    obliv int *a_prefs = (obliv int *) malloc(n_a * n_s * sizeof(obliv int));
+    obliv int *a_rank = (obliv int *) malloc(n_a * n_s * sizeof(obliv int));
+    obliv int *a_matches = (obliv int *) malloc(n_a * capacity * sizeof(obliv int));
+    
+    feedOblivIntArray(s_prefs, io->student_prefs, n_s * n_a, 1);
+    feedOblivIntArray(a_prefs, io->advisor_prefs, n_a * n_s, 2);
+    feedOblivIntArray(a_rank, io->advisor_rank, n_a * n_s, 2);
+
+    obliv int *s_matched_to = (obliv int *) malloc(n_s * sizeof(obliv int));
+    obliv int *s_next = (obliv int *) calloc(n_s, sizeof(obliv int));
+
+    for (int s = 0; s < n_s; s++) {
+        s_matched_to[s] = n_a;
+    }
+
+    for (int i = 0; i < n_a * capacity ; i++) {
+        a_matches[i] = n_s;
+    }
+
+    for (int iter = 0; iter < n_s * n_a; iter++) {
+        for (int s = 0; s < n_s; s++) {
+            obliv bool is_free = (s_matched_to[s] == n_a);
+            obliv int target_advisor = s_prefs[s * n_a];
+
+            for (int i = 1; i < n_a; i++) {
+                obliv if (s_next[s] == i)
+                    target_advisor = s_prefs[s * n_a + i];
+            }
+
+            for (int a = 0; a < n_a; a++) {
+                obliv bool is_target = (is_free & (target_advisor == a));
+                
+                obliv bool matched_with_a = false;
+                obliv int worst_rank = -1;
+                obliv int worst_student_idx = n_s;
+                obliv bool has_empty_slot = false;
+                obliv int empty_slot_idx = capacity;
+
+                for (int cap = 0; cap < capacity; cap++) {
+                    obliv int current_s = a_matches[a * capacity + cap];
+                    obliv bool is_empty = (current_s == n_s);
+
+                    cond = is_empty & (!has_empty_slot);
+                    obliv if (cond) {
+                        has_empty_slot = true;
+                        empty_slot_idx = cap; 
+                    }
+
+                    obliv if (!is_empty) {
+                        obliv int current_rank = a_rank[a * n_s + 0];
+                        for (int s = 1; s < n_s; s++)
+                            obliv if (current_s == s)
+                                current_rank = a_rank[a * n_s + s];
+
+                        obliv if (current_rank > worst_rank) {
+                            worst_rank = current_rank;
+                            worst_student_idx = cap;
+                        }
+                    }
+                }
+
+                obliv int s_rank = a_rank[a * n_s + s];
+                obliv bool prefers_new = (s_rank < worst_rank);
+
+                cond = is_target & has_empty_slot;
+                obliv if (cond) {
+                    for (int cap = 0; cap < capacity; cap++) {
+                        obliv if (cap == empty_slot_idx) {
+                            a_matches[a * capacity + cap] = s;
+                            matched_with_a = true;
+                        }
+                    }
+                }
+                cond = is_target & (!has_empty_slot) & prefers_new;
+                obliv if (cond) {
+                    for (int cap = 0; cap < capacity; cap++) {
+                        obliv if (worst_student_idx == cap) {
+                            obliv int rejected_s = a_matches[a * capacity + cap];
+                            for (int rs = 0; rs < n_s; rs++) {
+                                obliv if (rejected_s == rs)
+                                    s_matched_to[rs] = n_a;
+                            }
+                            a_matches[a * capacity + cap] = s;
+                            matched_with_a = true;
+                        }
+                    }
+                }
+                obliv if (matched_with_a) {
+                    s_matched_to[s] = a;
+                }
+            }
+            cond = is_free & (s_matched_to[s] == n_a);
+            obliv if (cond)
+                s_next[s]++;
+        }
+    }
+
+    for(int i = 0; i < n_s; i++) {
+        revealOblivInt(&io->matching[i], s_matched_to[i], 0);
+    }
+}
+
+void verify_stability(void* args) {
+    protocolIO *io = (protocolIO*) args;
+    int n_s = io->num_students;
+    int n_a = io->num_advisors;
+    int capacity = (n_s - 1) / n_a + 1;
+
+    obliv int *s_rank = (obliv int *) malloc(n_s * n_a * sizeof(obliv int));
+    obliv int *a_rank = (obliv int *) malloc(n_a * n_s * sizeof(obliv int));
+    
+    feedOblivIntArray(s_rank, io->student_rank, n_s * n_a, 1);
+    feedOblivIntArray(a_rank, io->advisor_rank, n_a * n_s, 2);
+
+    obliv int stable = 1;
+
+    for (int s = 0; s < n_s; s++) {
+        int current_a = io->matching[s];
+        obliv int rank_current = s_rank[s * n_a + current_a];
+
+        for (int a = 0; a < n_a; a++) {
+            if (a == current_a) continue;
+
+            obliv int rank_proposed = s_rank[s * n_a + a];
+            obliv bool s_prefers_a = (rank_proposed < rank_current);
+
+            obliv int worst_rank = -1;
+            int count = 0;
+            for (int i = 0; i < n_s; i++) {
+                if (io->matching[i] == a) {
+                    count++;
+                    obliv int rank_of_current = a_rank[a * n_s + i];
+                    obliv if (rank_of_current > worst_rank) {
+                        worst_rank = rank_of_current;
+                    }
+                }
+            }
+
+            obliv bool a_prefers_s = true;
+            if (count == capacity) {
+                obliv int rank_of_s = a_rank[a * n_s + s];
+                a_prefers_s = (rank_of_s < worst_rank);
+            }
+
+            obliv bool block = s_prefers_a & a_prefers_s;
+            obliv if (block) {
+                stable = 0;
+            }
+        }
+    }
+
+    revealOblivInt(&io->is_stable, stable, 0);
+}
